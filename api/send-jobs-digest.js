@@ -10,6 +10,12 @@ const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID;
 const CRON_SECRET = process.env.CRON_SECRET;
 
 const MINIMUM_SALARY = 37000;
+// Only established job boards approved for the automatic Telegram digest.
+// Other sources remain in the database, but are not posted automatically.
+const TRUSTED_JOB_SOURCES = new Set([
+  "www.adzuna.co.uk",
+  "www.reed.co.uk",
+]);
 const PROFILE_MATCHES = [
   {
     name: "Amal — IT and systems",
@@ -86,6 +92,15 @@ function matchingProfiles(job) {
   return PROFILE_MATCHES.filter(profile => profile.terms.some(term => searchable.includes(term)));
 }
 
+function isTrustedTechnologyJob(job) {
+  try {
+    const host = new URL(job.url).hostname.toLowerCase();
+    return TRUSTED_JOB_SOURCES.has(host) && job.sector === "Technology";
+  } catch {
+    return false;
+  }
+}
+
 function jobLine(job, index) {
   let line = `${index}. <b>${escapeHtml(job.title)}</b>\n`;
   line += `   🏢 ${escapeHtml(job.company)}\n`;
@@ -140,7 +155,11 @@ export default async function handler(req, res) {
 
     const matched = (jobs || [])
       .map(job => ({ ...job, profiles: matchingProfiles(job) }))
-      .filter(job => annualSalaryFloor(job.salary) >= MINIMUM_SALARY && job.profiles.length);
+      .filter(job =>
+        isTrustedTechnologyJob(job) &&
+        annualSalaryFloor(job.salary) >= MINIMUM_SALARY &&
+        job.profiles.length
+      );
 
     const sent = await sendTelegram(CHANNEL_ID, formatGroupPost(matched));
     if (!sent) throw new Error("Telegram did not accept the weekly post");
