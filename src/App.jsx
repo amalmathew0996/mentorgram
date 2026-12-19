@@ -427,7 +427,7 @@ function JobDetailPage({ job, onBack, onAskMentor }) {
 function ModernJobsBoard({
   allJobs, jobsLoading, updatedAt, onFetchJobs, onSelectJob, profileFilter, onClearProfileFilter,
   titleQuery, locationQuery, onTitleChange, onLocationChange, onSearch,
-  sector, setSector, visaType, setVisaType, sourceFilter, setSourceFilter,
+  sector, setSector, visaType, setVisaType, sourceFilter, setSourceFilter, trustedSourcesOnly, setTrustedSourcesOnly,
   employerType, setEmployerType, country, setCountry, setPage,
   sortBy, setSortBy, paginated, filtered, safePage, totalPages, getPageNums,
   isJobSaved, onSaveJob, onClearFilters,
@@ -496,6 +496,7 @@ function ModernJobsBoard({
           <div className="mg-filter-group"><h3>Visa support</h3>{VISA_TYPES.map(value => <button key={value} className={`mg-filter-option ${visaType===value?"active":""}`} onClick={() => {setVisaType(value);setPage(1)}}><span>{value}</span>{visaType===value && <span>✓</span>}</button>)}</div>
           <div className="mg-filter-group"><h3>Sector</h3>{SECTORS.map(value => <button key={value} className={`mg-filter-option ${sector===value?"active":""}`} onClick={() => {setSector(value);setPage(1)}}><span>{sectorIcons[value]}&nbsp; {value}</span><span>{value === "All" ? allJobs.length.toLocaleString() : allJobs.filter(job => job.sector===value).length || ""}</span></button>)}</div>
           <div className="mg-filter-group"><h3>Employer type</h3>{["All","NHS","University","Council","Private"].map(value => <button key={value} className={`mg-filter-option ${employerType===value?"active":""}`} onClick={() => {setEmployerType(value);setPage(1)}}><span>{value}</span>{employerType===value && <span>✓</span>}</button>)}</div>
+          <div className="mg-filter-group"><h3>Source quality</h3><button className={`mg-filter-option ${trustedSourcesOnly ? "active" : ""}`} onClick={() => {setTrustedSourcesOnly(value => !value);setPage(1)}}><span>Trusted sources only</span>{trustedSourcesOnly && <span>✓</span>}</button><p style={{ margin:"7px 0 0", color:"var(--color-text-secondary)", fontSize:11, lineHeight:1.45 }}>Adzuna and Reed only. You can turn this off to see every source.</p></div>
           <div className="mg-filter-group"><h3>Source</h3><select className="mg-filter-select" value={sourceFilter} onChange={e => {setSourceFilter(e.target.value);setPage(1)}}>{sources.map(source => <option key={source} value={source}>{source}</option>)}</select></div>
         </aside>
 
@@ -564,6 +565,7 @@ function JobsPage({ allJobs, jobsLoading, updatedAt, onFetchJobs, onSelectJob, p
   const [sector, setSector] = useState("All");
   const [visaType, setVisaType] = useState("All Jobs");
   const [sourceFilter, setSourceFilter] = useState("All");
+  const [trustedSourcesOnly, setTrustedSourcesOnly] = useState(true);
   const [employerType, setEmployerType] = useState("All");
   const [country, setCountry] = useState("UK"); // "UK" or "DE"
   const [titleQuery, setTitleQuery] = useState("");
@@ -637,6 +639,8 @@ function JobsPage({ allJobs, jobsLoading, updatedAt, onFetchJobs, onSelectJob, p
       || (sf === "guardian jobs" && src.includes("guardian"))
       || (sf === "indeed" && (src === "indeed" || src === "fallback"))
       || src.includes(sf);
+    const trustedSource = /(^|[^a-z])adzuna\.co\.uk|(^|[^a-z])reed\.co\.uk/i.test(`${j.source || ""} ${j.url || ""}`);
+    const matchTrustedSource = !trustedSourcesOnly || trustedSource;
     const empText = `${j.title} ${j.company} ${j.source || ""}`.toLowerCase();
     const matchEmployer = employerType === "All"
       || (employerType === "NHS"        && (empText.includes("nhs") || empText.includes("national health") || empText.includes(" trust") || empText.includes("hospital") || empText.includes("clinical")))
@@ -647,7 +651,7 @@ function JobsPage({ allJobs, jobsLoading, updatedAt, onFetchJobs, onSelectJob, p
     const matchTitle = !q || j.title.toLowerCase().includes(q) || j.company.toLowerCase().includes(q);
     const loc = locationQuery.toLowerCase().trim();
     const matchLoc = !loc || j.location.toLowerCase().includes(loc);
-    return matchSector && matchVisa && matchSource && matchEmployer && matchTitle && matchLoc;
+    return matchSector && matchVisa && matchSource && matchTrustedSource && matchEmployer && matchTitle && matchLoc;
   });
 
   const sorted = [...filtered].sort((a, b) => {
@@ -673,7 +677,7 @@ function JobsPage({ allJobs, jobsLoading, updatedAt, onFetchJobs, onSelectJob, p
   }
 
   const clearFilters = () => {
-    setSector("All"); setVisaType("All Jobs"); setSourceFilter("All"); setEmployerType("All");
+    setSector("All"); setVisaType("All Jobs"); setSourceFilter("All"); setTrustedSourcesOnly(true); setEmployerType("All");
     setTitleQuery(""); setLocationQuery(""); setPage(1); onFetchJobs("", "", country);
   };
 
@@ -682,7 +686,7 @@ function JobsPage({ allJobs, jobsLoading, updatedAt, onFetchJobs, onSelectJob, p
     onFetchJobs={onFetchJobs} onSelectJob={onSelectJob} profileFilter={profileFilter} onClearProfileFilter={onClearProfileFilter}
     titleQuery={titleQuery} locationQuery={locationQuery} onTitleChange={handleTitleChange} onLocationChange={handleLocationChange}
     onSearch={() => { clearTimeout(searchTimer.current); onFetchJobs(titleQuery, locationQuery, country); }}
-    sector={sector} setSector={setSector} visaType={visaType} setVisaType={setVisaType} sourceFilter={sourceFilter} setSourceFilter={setSourceFilter}
+    sector={sector} setSector={setSector} visaType={visaType} setVisaType={setVisaType} sourceFilter={sourceFilter} setSourceFilter={setSourceFilter} trustedSourcesOnly={trustedSourcesOnly} setTrustedSourcesOnly={setTrustedSourcesOnly}
     employerType={employerType} setEmployerType={setEmployerType} country={country}
     setCountry={value => { setCountry(value); setPage(1); onFetchJobs(titleQuery, locationQuery, value); }} setPage={setPage}
     sortBy={sortBy} setSortBy={setSortBy} paginated={paginated} filtered={filtered} safePage={safePage} totalPages={totalPages} getPageNums={getPageNums}
