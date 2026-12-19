@@ -1,5 +1,6 @@
-// Weekly job digest — runs every Friday at 2pm UTC
-// Posts to Telegram channel AND sends personal DMs to subscribers
+// Daily profile-matched job digest — runs each day at 2pm UTC.
+// Posts only new visa-sponsorship roles paying £37,000 or more that match
+// Amal's IT/systems profile or Roja's compliance/security profile.
 export const config = { runtime: "nodejs", maxDuration: 60 };
 
 const SUPA_URL = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL;
@@ -8,120 +9,148 @@ const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
 const CHANNEL_ID = process.env.TELEGRAM_CHANNEL_ID;
 const CRON_SECRET = process.env.CRON_SECRET;
 
+const MINIMUM_SALARY = 37000;
+const PROFILE_MATCHES = [
+  {
+    name: "Amal — IT and systems",
+    terms: [
+      "it systems engineer", "systems engineer", "systems administrator",
+      "system administrator", "infrastructure engineer", "infrastructure support",
+      "it support", "service desk", "desktop support", "technical support",
+      "network engineer", "network administrator", "microsoft 365", "azure",
+      "active directory", "endpoint", "intune", "windows server"
+    ]
+  },
+  {
+    name: "Roja — compliance and security",
+    terms: [
+      "compliance officer", "compliance manager", "regulatory compliance",
+      "information compliance", "information governance", "data protection",
+      "research integrity", "research compliance", "information security",
+      "security compliance", "cyber security", "cybersecurity",
+      "governance risk", "risk and compliance", "audit and compliance"
+    ]
+  }
+];
+
 async function sendTelegram(chatId, text) {
-  const res = await fetch("https://api.telegram.org/bot" + BOT_TOKEN + "/sendMessage", {
+  const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text, parse_mode: "HTML", disable_web_page_preview: true }),
+    body: JSON.stringify({
+      chat_id: chatId,
+      text,
+      parse_mode: "HTML",
+      disable_web_page_preview: true,
+    }),
   });
-  return res.ok;
+  return response.ok;
 }
 
 async function supaFetch(path) {
-  const res = await fetch(SUPA_URL + "/rest/v1" + path, {
+  const response = await fetch(`${SUPA_URL}/rest/v1${path}`, {
     headers: {
       "Content-Type": "application/json",
       apikey: SUPA_KEY,
-      Authorization: "Bearer " + SUPA_KEY,
+      Authorization: `Bearer ${SUPA_KEY}`,
     },
   });
-  if (res.status === 204) return null;
-  return res.json();
+  if (!response.ok) throw new Error("Could not load jobs for the weekly digest");
+  return response.status === 204 ? null : response.json();
 }
 
-function formatChannelPost(jobs) {
-  const date = new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-  let msg = "🎯 <b>Weekly Visa Sponsorship Jobs — " + date + "</b>\n\n";
-  msg += "This week's top UK visa sponsorship opportunities:\n\n";
-  jobs.slice(0, 10).forEach(function(job, i) {
-    msg += (i + 1) + ". <b>" + job.title + "</b>\n";
-    msg += "   🏢 " + job.company + "\n";
-    msg += "   📍 " + job.location + "\n";
-    if (job.salary) msg += "   💰 " + job.salary + "\n";
-    msg += "   ✅ Visa Sponsorship Offered\n";
-    if (job.url) msg += "   🔗 <a href='" + job.url + "'>Apply now</a>\n";
-    msg += "\n";
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// Returns the lowest advertised annual pound salary. This intentionally excludes
+// hourly, daily, competitive, and unspecified salaries instead of guessing.
+function annualSalaryFloor(salary) {
+  const text = String(salary || "").toLowerCase().replace(/,/g, "");
+  if (!text || /hour|daily|per day|competitive|negotiable|depending/.test(text)) return null;
+  const values = [...text.matchAll(/£\s*(\d+(?:\.\d+)?)\s*k?\b/g)]
+    .map(match => {
+      const raw = Number(match[1]);
+      return /k\b/.test(match[0]) ? raw * 1000 : raw;
+    })
+    .filter(Number.isFinite);
+  return values.length ? Math.min(...values) : null;
+}
+
+function matchingProfiles(job) {
+  const searchable = `${job.title || ""} ${job.company || ""} ${job.sector || ""}`.toLowerCase();
+  return PROFILE_MATCHES.filter(profile => profile.terms.some(term => searchable.includes(term)));
+}
+
+function jobLine(job, index) {
+  let line = `${index}. <b>${escapeHtml(job.title)}</b>\n`;
+  line += `   🏢 ${escapeHtml(job.company)}\n`;
+  line += `   📍 ${escapeHtml(job.location)}\n`;
+  line += `   💰 ${escapeHtml(job.salary)}\n`;
+  if (job.url) line += `   🔗 <a href="${escapeHtml(job.url)}">Apply now</a>\n`;
+  return `${line}\n`;
+}
+
+function formatGroupPost(jobs) {
+  const date = new Date().toLocaleDateString("en-GB", {
+    weekday: "long", day: "numeric", month: "long"
   });
-  msg += "─────────────────────\n";
-  msg += "🔍 <a href='https://mentorgramai.com/jobs'>Browse 15,000+ more jobs</a>\n";
-  msg += "💼 <a href='https://mentorgramai.com/cv-generator'>Generate your tailored CV</a>\n\n";
-  msg += "📩 Share this channel with friends looking for UK jobs!";
-  return msg;
+  const groups = PROFILE_MATCHES.map(profile => ({
+    profile,
+    jobs: jobs.filter(job => job.profiles.includes(profile.name)).slice(0, 5),
+  }));
+
+  let message = `🎯 <b>Today's £37k+ Sponsorship Matches — ${date}</b>\n`;
+  message += "Roles added in the previous 24 hours, matched to your profiles.\n\n";
+
+  let total = 0;
+  for (const group of groups) {
+    if (!group.jobs.length) continue;
+    message += `<b>${escapeHtml(group.profile.name)}</b>\n\n`;
+    group.jobs.forEach((job, index) => { message += jobLine(job, index + 1); });
+    total += group.jobs.length;
+  }
+
+  if (!total) {
+    message += "No new £37k+ sponsorship matches were found for either profile today.\n\n";
+  }
+
+  message += "─────────────────────\n";
+  message += "🔍 <a href=\"https://mentorgramai.com/jobs\">Browse sponsorship jobs</a>";
+  return message.slice(0, 4096);
 }
 
 export default async function handler(req, res) {
   const auth = req.headers.authorization || "";
-  if (auth !== "Bearer " + CRON_SECRET) {
+  if (auth !== `Bearer ${CRON_SECRET}`) {
     return res.status(401).json({ error: "Unauthorised" });
   }
 
   try {
-    // Get latest jobs from Supabase
-    const jobsData = await supaFetch("/jobs?select=title,company,location,salary,sector,sponsorship,url&sponsorship=eq.true&order=created_at.desc&limit=500");
-    const allJobs = jobsData || [];
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const jobs = await supaFetch(
+      `/jobs?select=title,company,location,salary,sector,sponsorship,url,created_at` +
+      `&sponsorship=eq.true&created_at=gte.${encodeURIComponent(oneDayAgo)}` +
+      `&order=created_at.desc&limit=500`
+    );
 
-    if (allJobs.length === 0) {
-      return res.status(200).json({ message: "No jobs found", sent: 0 });
-    }
+    const matched = (jobs || [])
+      .map(job => ({ ...job, profiles: matchingProfiles(job) }))
+      .filter(job => annualSalaryFloor(job.salary) >= MINIMUM_SALARY && job.profiles.length);
 
-    // Shuffle for variety
-    const shuffled = allJobs.sort(function() { return Math.random() - 0.5; });
-
-    // 1. Post to the premium channel (all members see it)
-    const channelMsg = formatChannelPost(shuffled);
-    const channelOk = await sendTelegram(CHANNEL_ID, channelMsg);
-    console.log("Channel post:", channelOk ? "sent" : "failed");
-
-    // 2. Send personalised DMs to subscribers who connected their Telegram
-    const profiles = await supaFetch("/profiles?telegram_chat_id=not.is.null&is_premium=eq.true&select=*");
-    const subscribers = profiles || [];
-
-    let sent = 0;
-    let failed = 0;
-
-    for (const profile of subscribers) {
-      if (!profile.telegram_chat_id) continue;
-      try {
-        // Filter jobs by their preferences
-        const sectors = profile.sectors || [];
-        const location = (profile.preferred_location || "").toLowerCase();
-        let matched = shuffled.filter(function(j) {
-          const sectorOk = sectors.length === 0 || sectors.includes(j.sector);
-          const locOk = !location || (j.location || "").toLowerCase().includes(location);
-          return sectorOk && locOk;
-        });
-        if (matched.length === 0) matched = shuffled; // fallback to all jobs
-
-        const name = profile.full_name ? profile.full_name.split(" ")[0] : "there";
-        let msg = "👋 Hi <b>" + name + "</b>! Here are your personalised jobs this week:\n\n";
-        matched.slice(0, 10).forEach(function(job, i) {
-          msg += (i + 1) + ". <b>" + job.title + "</b>\n";
-          msg += "   🏢 " + job.company + "\n";
-          msg += "   📍 " + job.location + "\n";
-          if (job.salary) msg += "   💰 " + job.salary + "\n";
-          if (job.url) msg += "   🔗 <a href='" + job.url + "'>Apply now</a>\n";
-          msg += "\n";
-        });
-        msg += "🔍 <a href='https://mentorgramai.com/jobs'>Browse all jobs</a> · Type /stop to unsubscribe";
-
-        const ok = await sendTelegram(profile.telegram_chat_id, msg);
-        if (ok) sent++; else failed++;
-        await new Promise(function(r) { setTimeout(r, 50); });
-      } catch(e) {
-        failed++;
-      }
-    }
+    const sent = await sendTelegram(CHANNEL_ID, formatGroupPost(matched));
+    if (!sent) throw new Error("Telegram did not accept the weekly post");
 
     return res.status(200).json({
-      message: "Digest sent",
-      channel: channelOk,
-      subscribers: subscribers.length,
-      sent,
-      failed,
-      timestamp: new Date().toISOString(),
+      message: "Profile-matched digest sent",
+      matched: matched.length,
+      minimum_salary: MINIMUM_SALARY,
     });
-
-  } catch (err) {
-    return res.status(500).json({ error: err.message });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
   }
 }
